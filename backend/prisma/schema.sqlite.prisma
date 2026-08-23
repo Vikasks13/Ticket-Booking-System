@@ -1,0 +1,188 @@
+// Prisma Schema for SQLite / Local Development mode
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model User {
+  id              String          @id @default(uuid())
+  email           String          @unique
+  passwordHash    String
+  name            String
+  role            String          @default("CUSTOMER") // CUSTOMER | ORGANISER | ADMIN
+  refreshToken    String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  shows           Show[]          @relation("OrganiserShows")
+  heldSeats       ShowSeat[]      @relation("UserHeldSeats")
+  bookings        Booking[]
+  waitlistEntries WaitlistEntry[]
+
+  @@map("users")
+}
+
+model Venue {
+  id               String   @id @default(uuid())
+  name             String
+  address          String
+  city             String
+  totalRows        Int
+  totalColumns     Int
+  seatLayoutConfig String?  // JSON string storing layout grid and aisles
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  seats            Seat[]
+  shows            Show[]
+
+  @@map("venues")
+}
+
+model Seat {
+  id        String       @id @default(uuid())
+  venueId   String
+  rowLabel  String
+  seatNumber Int
+  seatCode  String       // e.g. "A-1"
+  category  String       @default("STANDARD") // STANDARD | PREMIUM | VIP
+  xPos      Int          @default(0)
+  yPos      Int          @default(0)
+  isActive  Boolean      @default(true)
+
+  venue     Venue        @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  showSeats ShowSeat[]
+
+  @@unique([venueId, seatCode])
+  @@map("seats")
+}
+
+model Show {
+  id              String          @id @default(uuid())
+  title           String
+  description     String?
+  type            String          @default("MOVIE") // MOVIE | CONCERT
+  posterUrl       String?
+  venueId         String
+  organiserId     String
+  startTime       DateTime
+  endTime         DateTime
+  categoryPricing String          // JSON string e.g. {"STANDARD": 25, "PREMIUM": 45, "VIP": 75}
+  status          String          @default("PUBLISHED") // DRAFT | PUBLISHED | CANCELLED | COMPLETED
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  venue           Venue           @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  organiser       User            @relation("OrganiserShows", fields: [organiserId], references: [id])
+  showSeats       ShowSeat[]
+  bookings        Booking[]
+  waitlistEntries WaitlistEntry[]
+
+  @@map("shows")
+}
+
+model ShowSeat {
+  id              String         @id @default(uuid())
+  showId          String
+  seatId          String
+  seatCode        String
+  rowLabel        String
+  seatNumber      Int
+  category        String         // STANDARD | PREMIUM | VIP
+  price           Float
+  status          String         @default("AVAILABLE") // AVAILABLE | HELD | OFFERED | BOOKED
+  heldByUserId    String?
+  holdExpiresAt   DateTime?
+  version         Int            @default(0)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  show            Show           @relation(fields: [showId], references: [id], onDelete: Cascade)
+  seat            Seat           @relation(fields: [seatId], references: [id], onDelete: Cascade)
+  heldByUser      User?          @relation("UserHeldSeats", fields: [heldByUserId], references: [id])
+  bookingSeats    BookingSeat[]
+  waitlistOffers  WaitlistEntry[] @relation("OfferedSeat")
+
+  @@unique([showId, seatId])
+  @@index([showId, status])
+  @@index([showId, category, status])
+  @@index([status, holdExpiresAt])
+  @@map("show_seats")
+}
+
+model Booking {
+  id               String        @id @default(uuid())
+  bookingReference String        @unique
+  userId           String
+  showId           String
+  status           String        @default("CONFIRMED") // CONFIRMED | CANCELLED
+  totalAmount      Float
+  qrCodeDataUrl    String?
+  paymentStatus    String        @default("COMPLETED") // PENDING | COMPLETED | REFUNDED
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  user             User          @relation(fields: [userId], references: [id])
+  show             Show          @relation(fields: [showId], references: [id])
+  bookingSeats     BookingSeat[]
+  payments         Payment[]
+
+  @@index([userId])
+  @@index([showId])
+  @@map("bookings")
+}
+
+model BookingSeat {
+  id             String       @id @default(uuid())
+  bookingId      String
+  showSeatId     String
+  seatCode       String
+  category       String       // STANDARD | PREMIUM | VIP
+  priceAtBooking Float
+
+  booking        Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  showSeat       ShowSeat     @relation(fields: [showSeatId], references: [id])
+
+  @@unique([bookingId, showSeatId])
+  @@map("booking_seats")
+}
+
+model WaitlistEntry {
+  id                 String         @id @default(uuid())
+  showId             String
+  category           String         // STANDARD | PREMIUM | VIP
+  userId             String
+  status             String         @default("WAITING") // WAITING | OFFERED | ACCEPTED | EXPIRED | CANCELLED
+  offeredShowSeatId  String?
+  offerExpiresAt     DateTime?
+  offerToken         String?        @unique
+  priority           Int            @default(1)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  show               Show           @relation(fields: [showId], references: [id], onDelete: Cascade)
+  user               User           @relation(fields: [userId], references: [id])
+  offeredShowSeat    ShowSeat?      @relation("OfferedSeat", fields: [offeredShowSeatId], references: [id])
+
+  @@index([showId, category, status, createdAt])
+  @@map("waitlist_entries")
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  bookingId     String
+  amount        Float
+  provider      String        @default("MOCK_PAYMENT")
+  status        String        @default("COMPLETED") // COMPLETED | REFUNDED
+  transactionId String        @default(uuid())
+  createdAt     DateTime      @default(now())
+
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
